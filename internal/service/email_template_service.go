@@ -231,11 +231,6 @@ func mapOptimisticLock(err error, resource string) error {
 }
 
 func pageToLimitOffset(page, pageSize int) (int, int) {
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 20
-	}
+	page, pageSize = dto.NormalizePage(page, pageSize)
 	return pageSize, (page - 1) * pageSize
 }

@@ -11,7 +11,7 @@ import {
   Tooltip,
 } from "@heroui/react";
 import { useLogs } from "@/hooks/use-logs";
-import { useTemplates } from "@/hooks/use-templates";
+import { useTemplateOptions } from "@/hooks/use-options";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { PageHeader } from "@/components/ui/page-header";
 import type { EmailLog, NotificationStatus } from "@/types/courier";
@@ -93,8 +93,8 @@ export default function LogsPage() {
     page,
     pageSize,
   });
-  // Template options for the filter dropdown.
-  const { data: templatesData } = useTemplates({ page: 1, pageSize: 100 });
+  // Template options for the filter dropdown (all pages, capped).
+  const { data: templates } = useTemplateOptions();
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -246,7 +246,7 @@ export default function LogsPage() {
                 setPage(1);
               }}
             >
-              {[{ id: "all", name: "All Templates" }, ...(templatesData?.records ?? [])].map(
+              {[{ id: "all", name: "All Templates" }, ...(templates ?? [])].map(
                 (t) => (
                   <SelectItem key={t.id}>{t.name}</SelectItem>
                 ),

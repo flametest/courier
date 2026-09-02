@@ -58,6 +58,23 @@ export function LogDetailModal({
                 <Field label="Content type" value={data.content_type} />
                 <Field label="taskd task" value={data.task_id} />
                 <Field label="Message ID" value={data.provider_message_id} />
+                {data.attempt_count > 0 && (
+                  <Field
+                    label="Attempts"
+                    value={
+                      <span>
+                        {data.attempt_count}
+                        {data.last_error_message && (
+                          <span className="text-warning">
+                            {" "}
+                            (last: {data.last_error_code ? `${data.last_error_code}: ` : ""}
+                            {data.last_error_message})
+                          </span>
+                        )}
+                      </span>
+                    }
+                  />
+                )}
                 <Field label="Service" value={data.service_name} />
                 <Field
                   label="Error"

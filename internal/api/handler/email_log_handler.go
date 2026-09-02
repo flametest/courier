@@ -29,7 +29,7 @@ func (h *EmailLogHandler) List(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	page, pageSize := normalizePage(req.Body.Page, req.Body.PageSize)
+	page, pageSize := dto.NormalizePage(req.Body.Page, req.Body.PageSize)
 	return c.JSON(http.StatusOK, dto.ListEmailLogsResp{
 		Records:  converter.ToLogDTOs(records),
 		Total:    total,

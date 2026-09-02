@@ -64,7 +64,7 @@ func (h *EmailProviderHandler) List(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	page, pageSize := normalizePage(req.Body.Page, req.Body.PageSize)
+	page, pageSize := dto.NormalizePage(req.Body.Page, req.Body.PageSize)
 	return c.JSON(http.StatusOK, dto.ListEmailProvidersResp{
 		Records:  converter.ToProviderDTOs(records),
 		Total:    total,
@@ -127,14 +127,4 @@ func (h *EmailProviderHandler) Delete(c echo.Context) error {
 		return err
 	}
 	return c.NoContent(http.StatusNoContent)
-}
-
-func normalizePage(page, pageSize int) (int, int) {
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 20
-	}
-	return page, pageSize
 }

@@ -18,11 +18,16 @@ type EmailLogDTO struct {
 	ContentType       string   `json:"content_type"`
 	TaskID            string   `json:"task_id"`
 	ProviderMessageID string   `json:"provider_message_id"`
-	ErrorCode         string   `json:"error_code"`
-	ErrorMessage      string   `json:"error_message"`
-	ServiceName       string   `json:"service_name"`
-	CreatedAt         string   `json:"created_at"`
-	UpdatedAt         string   `json:"updated_at"`
+	/** Real delivery attempts made (transient send failures). */
+	AttemptCount int    `json:"attempt_count"`
+	ErrorCode    string `json:"error_code"`
+	ErrorMessage string `json:"error_message"`
+	/** Last failure snapshot; survives a later success. */
+	LastErrorCode    string `json:"last_error_code"`
+	LastErrorMessage string `json:"last_error_message"`
+	ServiceName      string `json:"service_name"`
+	CreatedAt        string `json:"created_at"`
+	UpdatedAt        string `json:"updated_at"`
 }
 
 // EmailLogDetailDTO adds the rendered body, which is only returned by the

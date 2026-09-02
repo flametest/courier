@@ -105,14 +105,19 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// ResolveTaskdConfig fills defaults for optional taskd fields.
+// ResolveTaskdConfig fills defaults for optional taskd fields. The section is
+// optional in sync mode (email.async=false), where the client is built but
+// never used.
 func (c *Config) ResolveTaskdConfig() TaskdConfig {
-	resolved := TaskdConfig{
-		BaseURL:         c.Taskd.BaseURL,
-		CallbackBaseURL: c.Taskd.CallbackBaseURL,
-		TaskName:        c.Taskd.TaskName,
-		MaxRetries:      c.Taskd.MaxRetries,
-		CallbackToken:   c.Taskd.CallbackToken,
+	resolved := TaskdConfig{}
+	if c.Taskd != nil {
+		resolved = TaskdConfig{
+			BaseURL:         c.Taskd.BaseURL,
+			CallbackBaseURL: c.Taskd.CallbackBaseURL,
+			TaskName:        c.Taskd.TaskName,
+			MaxRetries:      c.Taskd.MaxRetries,
+			CallbackToken:   c.Taskd.CallbackToken,
+		}
 	}
 	if resolved.TaskName == "" {
 		resolved.TaskName = "courier-email"

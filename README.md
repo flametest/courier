@@ -72,6 +72,11 @@ make run                                  # API 监听 0.0.0.0:8090
 cd web && bun install && bun run dev      # 默认指向 http://localhost:8090
 ```
 
+> **Schema 变更**：与 taskd 一致采用单文件 `migration/init.sql`，无版本化迁移工具。
+> 后续加列请同时更新 init.sql 并对已有库手工 `ALTER TABLE`（示例：
+> `ALTER TABLE email_log ADD COLUMN attempt_count integer NOT NULL DEFAULT 0;`）。
+> 生产镜像不内置配置文件，运行时挂载：`-v $PWD/courier.yaml:/etc/courier/server-config.yaml`。
+
 配置见 `deploy/server-config.yaml`：
 
 - `Taskd.BaseURL` / `Taskd.CallbackBaseURL`：taskd 地址与回调地址（必须 taskd 可达）

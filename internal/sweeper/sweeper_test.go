@@ -116,6 +116,9 @@ func (f *fakeLogRepo) MarkSuccess(context.Context, string, string) error { panic
 func (f *fakeLogRepo) RecordTransientError(context.Context, string, string, string) error {
 	panic("unused")
 }
+func (f *fakeLogRepo) RecordFailedAttempt(context.Context, string, string, string) error {
+	panic("unused")
+}
 func (f *fakeLogRepo) CountRecipientsInWindow(context.Context, string, time.Time, string) (int64, error) {
 	panic("unused")
 }

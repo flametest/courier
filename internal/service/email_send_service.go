@@ -318,12 +318,13 @@ func (s *emailSendServiceImpl) deliver(ctx context.Context, row *model.EmailLog,
 	}
 	msgStr := err.Error()
 	if sender.IsRetryable(err) {
-		if updErr := logRepo.RecordTransientError(ctx, row.Id, enum.ErrCodeProviderUnavailable, msgStr); updErr != nil {
+		if updErr := logRepo.RecordFailedAttempt(ctx, row.Id, enum.ErrCodeProviderUnavailable, msgStr); updErr != nil {
 			logAuditFailure(updErr)
 		}
 		row.Status = enum.EmailLogStatusInit
 		row.ErrorCode = enum.ErrCodeProviderUnavailable
 		row.ErrorMessage = msgStr
+		row.AttemptCount++
 		return ExecuteRetry
 	}
 	if markErr := logRepo.MarkFailed(ctx, row.Id, enum.ErrCodeSendFailed, msgStr); markErr != nil {

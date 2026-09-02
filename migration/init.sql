@@ -61,8 +61,11 @@ CREATE TABLE email_log (
     content_type        varchar(16) NOT NULL DEFAULT 'html',
     task_id             varchar(64) NOT NULL DEFAULT '', -- taskd task id ('' = not registered yet)
     provider_message_id varchar(255) NOT NULL DEFAULT '',
+    attempt_count       integer NOT NULL DEFAULT 0,     -- delivery attempts made (transient failures only)
     error_code          varchar(64) NOT NULL DEFAULT '',
     error_message       text NOT NULL DEFAULT '',
+    last_error_code     varchar(64) NOT NULL DEFAULT '', -- snapshot surviving a later success
+    last_error_message  text NOT NULL DEFAULT '',
     service_name        varchar(64) NOT NULL DEFAULT '',
     created_at          timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at          timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,

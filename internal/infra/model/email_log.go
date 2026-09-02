@@ -25,9 +25,16 @@ type EmailLog struct {
 	ContentType       enum.ContentType    `gorm:"column:content_type;type:varchar(16);not null;default:'html'"`
 	TaskID            string              `gorm:"column:task_id;type:varchar(64);not null;default:''"`
 	ProviderMessageID string              `gorm:"column:provider_message_id;type:varchar(255);not null;default:''"`
-	ErrorCode         string              `gorm:"column:error_code;type:varchar(64);not null;default:''"`
-	ErrorMessage      string              `gorm:"column:error_message;type:text;not null;default:''"`
-	ServiceName       string              `gorm:"column:service_name;type:varchar(64);not null;default:''"`
+	// AttemptCount counts real delivery attempts (incremented on transient
+	// send failures; deferrals like quota/inactive do not count).
+	AttemptCount int    `gorm:"column:attempt_count;type:integer;not null;default:0"`
+	ErrorCode    string `gorm:"column:error_code;type:varchar(64);not null;default:''"`
+	ErrorMessage string `gorm:"column:error_message;type:text;not null;default:''"`
+	// LastError* snapshot the most recent real failure and survive a later
+	// success (current error fields are cleared on success).
+	LastErrorCode    string `gorm:"column:last_error_code;type:varchar(64);not null;default:''"`
+	LastErrorMessage string `gorm:"column:last_error_message;type:text;not null;default:''"`
+	ServiceName      string `gorm:"column:service_name;type:varchar(64);not null;default:''"`
 }
 
 func (EmailLog) TableName() string { return "email_log" }

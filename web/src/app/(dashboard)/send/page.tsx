@@ -12,8 +12,7 @@ import {
   Textarea,
 } from "@heroui/react";
 import { useSendEmail } from "@/hooks/use-send";
-import { useProviders } from "@/hooks/use-providers";
-import { useTemplates } from "@/hooks/use-templates";
+import { useProviderOptions, useTemplateOptions } from "@/hooks/use-options";
 import type { EmailContentType } from "@/types/courier";
 import { PageHeader } from "@/components/ui/page-header";
 
@@ -39,16 +38,9 @@ export default function SendPage() {
   const [error, setError] = useState("");
 
   // Only active templates can be sent; only active providers are eligible.
-  const { data: templatesData } = useTemplates({
-    status: "active",
-    page: 1,
-    pageSize: 100,
-  });
-  const { data: providersData } = useProviders({
-    status: "active",
-    page: 1,
-    pageSize: 100,
-  });
+  // Both option lists follow pagination so >100 rows still appear.
+  const { data: templates } = useTemplateOptions();
+  const { data: providers } = useProviderOptions();
 
   const submit = () => {
     setError("");
@@ -99,7 +91,7 @@ export default function SendPage() {
               onChange={(e) => setTemplateId(e.target.value)}
               isRequired
             >
-              {(templatesData?.records ?? []).map((t) => (
+              {(templates ?? []).map((t) => (
                 <SelectItem key={t.id}>{t.name}</SelectItem>
               ))}
             </Select>
@@ -108,7 +100,7 @@ export default function SendPage() {
               selectedKeys={providerId ? [providerId] : []}
               onChange={(e) => setProviderId(e.target.value)}
             >
-              {(providersData?.records ?? []).map((p) => (
+              {(providers ?? []).map((p) => (
                 <SelectItem key={p.id}>{p.name}</SelectItem>
               ))}
             </Select>

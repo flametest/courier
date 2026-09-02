@@ -121,8 +121,13 @@ export type EmailLog = {
   content_type: EmailContentType;
   task_id: string;
   provider_message_id: string;
+  /** Real delivery attempts made (transient send failures). */
+  attempt_count: number;
   error_code: string;
   error_message: string;
+  /** Last failure snapshot; survives a later success. */
+  last_error_code: string;
+  last_error_message: string;
   service_name: string;
   created_at: string;
   updated_at: string;

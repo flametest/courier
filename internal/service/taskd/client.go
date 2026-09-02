@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/flametest/courier/internal/config"
-	log "github.com/flametest/vita/vlog"
 )
 
 const registerTimeout = 10 * time.Second
@@ -141,9 +141,10 @@ func (c *Client) FindTaskByRefID(ctx context.Context, logID string) (string, err
 	return "", nil
 }
 
-func readBodySnippet(r interface{ Read([]byte) (int, error) }, n int) string {
-	buf := make([]byte, n)
-	m, _ := r.Read(buf)
-	log.Debug().Msg("read taskd error body")
-	return string(buf[:m])
+// readBodySnippet reads up to n bytes of an error response for diagnostics.
+// io.LimitReader instead of a single Read: one Read is not guaranteed to fill
+// the buffer.
+func readBodySnippet(r io.Reader, n int) string {
+	body, _ := io.ReadAll(io.LimitReader(r, int64(n)))
+	return string(body)
 }

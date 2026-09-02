@@ -35,8 +35,14 @@ type EmailLogRepository interface {
 	// MarkFailed flips init -> fail (terminal) and clears the content.
 	MarkFailed(ctx context.Context, id, errorCode, errorMessage string) error
 	// RecordTransientError keeps the row in init but refreshes the error fields,
-	// so the UI shows the last provider failure while the task retries.
+	// so the UI shows the last deferral reason while the task retries. It does
+	// not count as a delivery attempt (register failure, deferral, ...).
 	RecordTransientError(ctx context.Context, id, errorCode, errorMessage string) error
+	// RecordFailedAttempt records a real, failed delivery attempt: it
+	// increments attempt_count, snapshots the previous error fields into
+	// last_error_* (so history survives a later success) and stores the new
+	// error. The row stays in init for the taskd task to retry.
+	RecordFailedAttempt(ctx context.Context, id, errorCode, errorMessage string) error
 	// ListSweepCandidates returns init rows whose taskd task was never
 	// registered (task_id = '') and that have aged past cutoff.
 	ListSweepCandidates(ctx context.Context, cutoff time.Time, limit int) ([]*model.EmailLog, error)
@@ -138,6 +144,18 @@ func (r *emailLogRepositoryImpl) RecordTransientError(ctx context.Context, id, e
 		Updates(map[string]interface{}{
 			"error_code":    errorCode,
 			"error_message": errorMessage,
+		}).Error
+}
+
+func (r *emailLogRepositoryImpl) RecordFailedAttempt(ctx context.Context, id, errorCode, errorMessage string) error {
+	return r.db.WithContext(ctx).Model(&model.EmailLog{}).
+		Where("id = ? AND status = ?", id, enum.EmailLogStatusInit).
+		Updates(map[string]interface{}{
+			"attempt_count":      gorm.Expr("attempt_count + 1"),
+			"last_error_code":    gorm.Expr("error_code"),
+			"last_error_message": gorm.Expr("error_message"),
+			"error_code":         errorCode,
+			"error_message":      errorMessage,
 		}).Error
 }
 
