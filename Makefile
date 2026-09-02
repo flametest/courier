@@ -6,7 +6,7 @@ CONFIG  ?= deploy/server-config.yaml
 POSTGRES_CONTAINER := courier-postgres
 POSTGRES_PORT      ?= 5432
 
-.PHONY: build run fmt vet test db-up db-down db-init tidy
+.PHONY: build run fmt vet test test-race db-up db-down db-init tidy
 
 build:
 	CGO_ENABLED=0 go build -o $(BUILD) $(MAIN)
@@ -18,10 +18,14 @@ fmt:
 	go fmt ./...
 
 vet:
-	go vet ./...
+	go vet ./cmd/... ./internal/... ./pkg/...
 
+# Scope excludes web/ so go tooling does not walk node_modules.
 test:
-	go test ./...
+	go test ./cmd/... ./internal/... ./pkg/...
+
+test-race:
+	go test -race ./cmd/... ./internal/... ./pkg/...
 
 tidy:
 	go mod tidy

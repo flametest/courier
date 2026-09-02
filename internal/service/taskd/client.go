@@ -20,20 +20,22 @@ const registerTimeout = 10 * time.Second
 // taskd owns the retry/backoff loop: it POSTs the task's params to our
 // execute callback and re-schedules on 5xx.
 type Client struct {
-	baseURL     string
-	callbackURL string
-	taskName    string
-	maxRetries  int
-	hc          *http.Client
+	baseURL       string
+	callbackURL   string
+	taskName      string
+	maxRetries    int
+	callbackToken string
+	hc            *http.Client
 }
 
 func NewClient(cfg config.TaskdConfig) *Client {
 	return &Client{
-		baseURL:     strings.TrimRight(cfg.BaseURL, "/"),
-		callbackURL: strings.TrimRight(cfg.CallbackBaseURL, "/") + "/v1/emails/execute",
-		taskName:    cfg.TaskName,
-		maxRetries:  cfg.MaxRetries,
-		hc:          &http.Client{Timeout: registerTimeout},
+		baseURL:       strings.TrimRight(cfg.BaseURL, "/"),
+		callbackURL:   strings.TrimRight(cfg.CallbackBaseURL, "/") + "/v1/emails/execute",
+		taskName:      cfg.TaskName,
+		maxRetries:    cfg.MaxRetries,
+		callbackToken: cfg.CallbackToken,
+		hc:            &http.Client{Timeout: registerTimeout},
 	}
 }
 
@@ -56,19 +58,25 @@ type taskDTO struct {
 func emailRefID(logID string) string { return "email:" + logID }
 
 // RegisterEmailTask registers a due-now taskd task that POSTs back to
-// /v1/emails/execute with {"log_id": logID}. The ref_id is unique in taskd, so
-// re-registering the same log is idempotent (a duplicate yields an error and
-// the caller can fall back to FindTaskByRefID).
+// /v1/emails/execute with {"log_id": logID[, "token": ...]}. The ref_id is
+// unique in taskd, so re-registering the same log is idempotent (a duplicate
+// yields an error and the caller can fall back to FindTaskByRefID).
 // NOTE: taskd's create-task handler binds the request body directly into
 // CreateTaskReqBody, so the wire format is the flat task object (no
 // {"body": ...} envelope).
 func (c *Client) RegisterEmailTask(ctx context.Context, logID string) (string, error) {
+	params := map[string]any{"log_id": logID}
+	if c.callbackToken != "" {
+		// Shared secret verified on the callback: taskd cannot carry custom
+		// headers, so the token rides inside the params it echoes back.
+		params["token"] = c.callbackToken
+	}
 	body := createTaskBody{
 		Name:       c.taskName,
 		RefID:      emailRefID(logID),
 		Protocol:   "http",
 		Address:    c.callbackURL,
-		Params:     map[string]any{"log_id": logID},
+		Params:     params,
 		ExecTime:   time.Now().Unix(),
 		MaxRetries: c.maxRetries,
 	}

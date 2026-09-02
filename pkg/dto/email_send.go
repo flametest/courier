@@ -26,4 +26,7 @@ type SendEmailResp struct {
 // (it is the task's params object, no {"body": ...} envelope).
 type ExecuteEmailBody struct {
 	LogID string `json:"log_id" validate:"required,uuid"`
+	// Token mirrors Taskd.CallbackToken when one is configured; the handler
+	// rejects callbacks that do not match.
+	Token string `json:"token"`
 }

@@ -57,8 +57,9 @@ func main() {
 	}
 
 	emailCfg := cfg.ResolveEmailConfig()
-	taskdClient := taskd.NewClient(cfg.ResolveTaskdConfig())
-	app := api.NewApp(c, taskdClient, emailCfg)
+	taskdCfg := cfg.ResolveTaskdConfig()
+	taskdClient := taskd.NewClient(taskdCfg)
+	app := api.NewApp(c, taskdClient, taskdCfg, emailCfg)
 	srv.Register(app.Router)
 	go func() {
 		_ = srv.Start(ctx)

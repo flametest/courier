@@ -21,12 +21,16 @@ type Config struct {
 
 // TaskdConfig points courier at the taskd instance used for async delivery.
 // CallbackBaseURL must be reachable *from taskd*; it is where taskd POSTs the
-// execute callback for every registered email task.
+// execute callback for every registered email task. CallbackToken, when set,
+// is carried inside the task params and verified on the callback, so random
+// internal callers cannot trigger deliveries by guessing a log id (empty =
+// check disabled, e.g. for local development).
 type TaskdConfig struct {
 	BaseURL         string `json:"base_url" yaml:"BaseURL"`
 	CallbackBaseURL string `json:"callback_base_url" yaml:"CallbackBaseURL"`
 	TaskName        string `json:"task_name" yaml:"TaskName"`
 	MaxRetries      int    `json:"max_retries" yaml:"MaxRetries"`
+	CallbackToken   string `json:"callback_token" yaml:"CallbackToken"`
 }
 
 // EmailConfig tunes the sending pipeline. Zero values are filled in by
@@ -36,6 +40,11 @@ type EmailConfig struct {
 	SweepInterval    time.Duration `json:"sweep_interval" yaml:"SweepInterval"`
 	SweepGracePeriod time.Duration `json:"sweep_grace_period" yaml:"SweepGracePeriod"`
 	SweepBatchSize   int           `json:"sweep_batch_size" yaml:"SweepBatchSize"`
+	// DeadLetterAfter bounds how long a row may sit in init before the
+	// sweeper's dead-letter pass gives up on it (status -> fail,
+	// error_code -> retry_exhausted). It must comfortably exceed taskd's
+	// full retry schedule (backoff base * 2^max_retries, capped).
+	DeadLetterAfter time.Duration `json:"dead_letter_after" yaml:"DeadLetterAfter"`
 }
 
 func ParseConfig(path string) (*Config, error) {
@@ -103,6 +112,7 @@ func (c *Config) ResolveTaskdConfig() TaskdConfig {
 		CallbackBaseURL: c.Taskd.CallbackBaseURL,
 		TaskName:        c.Taskd.TaskName,
 		MaxRetries:      c.Taskd.MaxRetries,
+		CallbackToken:   c.Taskd.CallbackToken,
 	}
 	if resolved.TaskName == "" {
 		resolved.TaskName = "courier-email"
@@ -128,6 +138,9 @@ func (c *Config) ResolveEmailConfig() EmailConfig {
 	}
 	if email.SweepBatchSize <= 0 {
 		email.SweepBatchSize = 200
+	}
+	if email.DeadLetterAfter <= 0 {
+		email.DeadLetterAfter = 24 * time.Hour
 	}
 	return email
 }

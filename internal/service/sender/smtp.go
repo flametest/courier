@@ -42,6 +42,13 @@ func (s *SmtpSender) Send(ctx context.Context, msg Message, provider *model.Emai
 	if encryption == "" {
 		encryption = "starttls"
 	}
+	// Validate before dialing: an unsupported encryption value is a config
+	// error, and dialing first would misreport it as a retryable network error.
+	switch encryption {
+	case "ssl", "tls", "starttls", "none":
+	default:
+		return "", fmt.Errorf("unsupported smtp encryption %q (use none, starttls or ssl)", creds["encryption"])
+	}
 
 	addr := net.JoinHostPort(host, port)
 	conn, err := net.DialTimeout("tcp", addr, smtpDialTimeout)
@@ -57,9 +64,6 @@ func (s *SmtpSender) Send(ctx context.Context, msg Message, provider *model.Emai
 	switch encryption {
 	case "ssl", "tls":
 		conn = tls.Client(conn, &tls.Config{ServerName: host})
-	case "starttls", "none", "":
-	default:
-		return "", fmt.Errorf("unsupported smtp encryption %q (use none, starttls or ssl)", creds["encryption"])
 	}
 
 	client, err := smtp.NewClient(conn, host)
@@ -167,7 +171,7 @@ func formatAddress(name, email string) string {
 	if name == "" {
 		return email
 	}
-	return fmt.Sprintf("%s <%s>", name, email)
+	return fmt.Sprintf("%s <%s>", encodeDisplayName(name), email)
 }
 
 func isLoopback(host string) bool {

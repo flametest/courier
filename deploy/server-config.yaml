@@ -19,8 +19,14 @@ Taskd:
   CallbackBaseURL: http://127.0.0.1:8090
   TaskName: courier-email
   MaxRetries: 5
+  # shared secret carried in task params and verified on the execute callback;
+  # empty disables the check (development only)
+  CallbackToken: ""
 Email:
   Async: true
   SweepInterval: 60s
   SweepGracePeriod: 120s
   SweepBatchSize: 200
+  # rows still in init after this long are marked fail (retry_exhausted);
+  # keep it well above taskd's full retry schedule
+  DeadLetterAfter: 24h

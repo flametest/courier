@@ -2,19 +2,27 @@ package sweeper
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/flametest/courier/internal/config"
+	"github.com/flametest/courier/internal/constant/enum"
 	"github.com/flametest/courier/internal/infra/repository"
 	"github.com/flametest/courier/internal/service/taskd"
 	log "github.com/flametest/vita/vlog"
 )
 
-// Sweeper is the outbox compensation loop: it re-registers email_log rows that
-// were accepted (status=init) but never got a taskd task id — e.g. taskd was
-// down at accept time. Registration is idempotent per ref_id: if a previous
-// register actually succeeded but the response was lost, the existing task is
-// looked up by ref_id instead of re-created.
+// Sweeper is the outbox compensation loop. Two passes per tick:
+//
+//   - re-register: init rows that never got a taskd task id (taskd was down at
+//     accept time, or the SetTaskID write was lost). Registration is
+//     idempotent per ref_id: if a previous register actually succeeded but the
+//     response was lost, the existing task is looked up by ref_id instead of
+//     re-created.
+//   - dead-letter: init rows older than DeadLetterAfter are marked
+//     fail/retry_exhausted. Without this pass, a taskd task that exhausted
+//     its retries leaves the row in init forever and the logs page
+//     accumulates zombie rows nobody converges.
 type Sweeper struct {
 	emailCfg config.EmailConfig
 	logRepo  repository.EmailLogRepository
@@ -34,12 +42,39 @@ func (s *Sweeper) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.sweepOnce(ctx)
+			s.deadLetter(ctx)
+			s.reRegister(ctx)
 		}
 	}
 }
 
-func (s *Sweeper) sweepOnce(ctx context.Context) {
+// deadLetter gives up on rows stuck in init past DeadLetterAfter. MarkFailed
+// is guarded by status='init', so a concurrent delivery racing this pass
+// cannot be overwritten and vice versa.
+func (s *Sweeper) deadLetter(ctx context.Context) {
+	cutoff := time.Now().Add(-s.emailCfg.DeadLetterAfter)
+	rows, err := s.logRepo.ListStaleInitRows(ctx, cutoff, s.emailCfg.SweepBatchSize)
+	if err != nil {
+		log.Error().Any("error", err.Error()).Msg("sweeper: list dead-letter candidates failed")
+		return
+	}
+	if len(rows) == 0 {
+		return
+	}
+	log.Warn().Any("count", len(rows)).Msg("sweeper: dead-lettering stale init rows")
+	for _, row := range rows {
+		msg := fmt.Sprintf(
+			"row stuck in init for more than %s (task_id=%q, last error_code=%q); giving up",
+			s.emailCfg.DeadLetterAfter, row.TaskID, row.ErrorCode)
+		if err := s.logRepo.MarkFailed(ctx, row.Id, enum.ErrCodeRetryExhausted, msg); err != nil {
+			// ConflictError means the row reached a terminal state between
+			// the list and this update — the happy path of the race.
+			log.Debug().Any("log_id", row.Id).Any("error", err.Error()).Msg("sweeper: dead-letter skip")
+		}
+	}
+}
+
+func (s *Sweeper) reRegister(ctx context.Context) {
 	cutoff := time.Now().Add(-s.emailCfg.SweepGracePeriod)
 	rows, err := s.logRepo.ListSweepCandidates(ctx, cutoff, s.emailCfg.SweepBatchSize)
 	if err != nil {

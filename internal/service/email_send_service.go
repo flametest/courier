@@ -104,7 +104,8 @@ func (s *emailSendServiceImpl) SendEmail(ctx context.Context, body *dto.SendEmai
 
 	// failLog persists a terminal-failure row (best-effort) before returning
 	// the HTTP error, so every rejected send stays visible on the logs page.
-	failLog := func(code string, httpErr *verrors.Error, tpl *model.EmailTemplate) error {
+	// tpl/provider are snapshotted when already resolved at failure time.
+	failLog := func(code string, httpErr *verrors.Error, tpl *model.EmailTemplate, provider *model.EmailProvider) error {
 		row := &model.EmailLog{
 			Status:       enum.EmailLogStatusFail,
 			TemplateID:   templateIDPtr,
@@ -119,6 +120,12 @@ func (s *emailSendServiceImpl) SendEmail(ctx context.Context, body *dto.SendEmai
 		if tpl != nil {
 			row.TemplateName = tpl.Name
 		}
+		if provider != nil {
+			row.ProviderID = &provider.Id
+			row.ProviderName = provider.Name
+			row.FromEmail = provider.FromEmail
+			row.FromName = provider.FromName
+		}
 		if err := logRepo.Create(ctx, row); err != nil {
 			logAuditFailure(err)
 		}
@@ -130,20 +137,20 @@ func (s *emailSendServiceImpl) SendEmail(ctx context.Context, body *dto.SendEmai
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) || isNotFound(err) {
 			return nil, failLog(enum.ErrCodeTemplateNotFound,
-				verrors.NotFoundError(fmt.Sprintf("email template %s not found", body.TemplateID)), nil)
+				verrors.NotFoundError(fmt.Sprintf("email template %s not found", body.TemplateID)), nil, nil)
 		}
 		return nil, err
 	}
 	if tpl.Status != enum.TemplateStatusActive {
 		return nil, failLog(enum.ErrCodeTemplateNotActive,
-			verrors.BadRequestError(fmt.Sprintf("email template %s is not active (status: %s)", tpl.Id, tpl.Status)), tpl)
+			verrors.BadRequestError(fmt.Sprintf("email template %s is not active (status: %s)", tpl.Id, tpl.Status)), tpl, nil)
 	}
 
 	// 2. Render with the request params.
 	subject, content, err := s.templateService.RenderSubjectContent(ctx, tpl.SubjectTemplate, tpl.ContentTemplate, body.Params)
 	if err != nil {
 		return nil, failLog(enum.ErrCodeRenderFailed,
-			verrors.BadRequestError("render template failed: "+err.Error()), tpl)
+			verrors.BadRequestError("render template failed: "+err.Error()), tpl, nil)
 	}
 
 	// 3. Provider: explicit id or a random active one.
@@ -153,21 +160,21 @@ func (s *emailSendServiceImpl) SendEmail(ctx context.Context, body *dto.SendEmai
 		if isNotFound(err) {
 			code = enum.ErrCodeProviderNotFound
 		}
-		return nil, failLog(code, toVerrorsError(err), tpl)
+		return nil, failLog(code, toVerrorsError(err), tpl, nil)
 	}
 
 	// 4. Rolling-hour quota: count recipients already consumed by this
 	// provider in the last hour (quota-rejected rows are excluded in SQL).
 	if provider.HourlyQuota != nil {
 		requested := len(to) + len(cc) + len(bcc)
-		used, err := logRepo.CountRecipientsInWindow(ctx, provider.Id, time.Now().Add(-time.Hour))
+		used, err := logRepo.CountRecipientsInWindow(ctx, provider.Id, time.Now().Add(-time.Hour), "")
 		if err != nil {
 			return nil, err
 		}
 		if used+int64(requested) > int64(*provider.HourlyQuota) {
 			return nil, failLog(enum.ErrCodeQuotaExceeded, rateLimitedError(fmt.Sprintf(
 				"email provider %s hourly quota exceeded: used %d recipients, requested %d, limit %d",
-				provider.Name, used, requested, *provider.HourlyQuota)), tpl)
+				provider.Name, used, requested, *provider.HourlyQuota)), tpl, provider)
 		}
 	}
 
@@ -243,6 +250,33 @@ func (s *emailSendServiceImpl) ExecuteEmail(ctx context.Context, logID string) (
 			return ExecuteDone, nil
 		}
 		return ExecuteRetry, err
+	}
+	// A deactivated provider keeps its queued mail pending (503 -> taskd
+	// retries) instead of failing it: deactivation is usually temporary
+	// (credential rotation, traffic switch) and reactivating should resume
+	// the backlog. Rows that outlive DeadLetterAfter are failed by the
+	// sweeper's dead-letter pass.
+	if provider.Status != enum.ProviderStatusActive {
+		msg := fmt.Sprintf("email provider %s is inactive; delivery deferred", provider.Name)
+		_ = logRepo.RecordTransientError(ctx, row.Id, enum.ErrCodeProviderInactive, msg)
+		return ExecuteRetry, nil
+	}
+	// Execution-time backpressure: re-check the rolling-hour quota excluding
+	// this row (it already claimed its share at accept time). Without this, a
+	// provider outage followed by recovery would let the whole retry backlog
+	// through at once and the hourly quota would only ever bite at accept.
+	if provider.HourlyQuota != nil {
+		used, err := logRepo.CountRecipientsInWindow(ctx, provider.Id, time.Now().Add(-time.Hour), row.Id)
+		if err != nil {
+			return ExecuteRetry, err
+		}
+		if used+int64(row.RecipientCount()) > int64(*provider.HourlyQuota) {
+			msg := fmt.Sprintf(
+				"email provider %s hourly quota saturated at execution: used %d recipients (excl. this), requested %d, limit %d; deferred",
+				provider.Name, used, row.RecipientCount(), *provider.HourlyQuota)
+			_ = logRepo.RecordTransientError(ctx, row.Id, enum.ErrCodeQuotaDeferred, msg)
+			return ExecuteRetry, nil
+		}
 	}
 	senderImpl, err := s.providerService.SenderFor(provider)
 	if err != nil {
@@ -369,8 +403,10 @@ func (s *emailSendServiceImpl) TestProvider(ctx context.Context, providerID, toE
 }
 
 // normalizeEmails trims, lowercases, validates and de-duplicates addresses
-// (only bare addresses are accepted, matching nexxus behavior).
 func normalizeEmails(in []string) ([]string, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
 	out := make([]string, 0, len(in))
 	seen := make(map[string]struct{}, len(in))
 	for _, raw := range in {
@@ -418,7 +454,7 @@ func derefOrEmpty(s *string) string {
 	return *s
 }
 
-// Audit-path failures are best-effort by design (mirrors nexxus): failing to
+// Audit-path failures are best-effort by design: failing to
 // record a log or a stats update must never fail the send pipeline itself.
 func logAuditFailure(err error) {
 	log.Error().Any("error", err.Error()).Msg("courier: best-effort log update failed")

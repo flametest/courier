@@ -40,11 +40,19 @@ type EmailLogRepository interface {
 	// ListSweepCandidates returns init rows whose taskd task was never
 	// registered (task_id = '') and that have aged past cutoff.
 	ListSweepCandidates(ctx context.Context, cutoff time.Time, limit int) ([]*model.EmailLog, error)
+	// ListStaleInitRows returns init rows older than cutoff regardless of
+	// task state — the dead-letter pass gives up on them (fail /
+	// retry_exhausted) so init cannot accumulate forever when a taskd task
+	// exhausts its retries or a row is otherwise abandoned.
+	ListStaleInitRows(ctx context.Context, cutoff time.Time, limit int) ([]*model.EmailLog, error)
 	// CountRecipientsInWindow sums to+cc+bcc recipients of all rows for a
-	// provider since the given time, excluding rows rejected for quota. This is
-	// the rolling-hour quota counter; counting in SQL keeps it correct across
-	// multiple courier instances.
-	CountRecipientsInWindow(ctx context.Context, providerID string, since time.Time) (int64, error)
+	// provider since the given time, excluding rows rejected for quota and
+	// (when excludeLogID is non-empty) the given row itself. This is the
+	// rolling-hour quota counter; counting in SQL keeps it correct across
+	// multiple courier instances. The exclusion lets the executor ask
+	// "is there headroom besides the row I am about to send" without the
+	// row blocking itself.
+	CountRecipientsInWindow(ctx context.Context, providerID string, since time.Time, excludeLogID string) (int64, error)
 }
 
 type emailLogRepositoryImpl struct {
@@ -143,9 +151,18 @@ func (r *emailLogRepositoryImpl) ListSweepCandidates(ctx context.Context, cutoff
 	return out, err
 }
 
-func (r *emailLogRepositoryImpl) CountRecipientsInWindow(ctx context.Context, providerID string, since time.Time) (int64, error) {
-	var n int64
-	err := r.db.WithContext(ctx).Raw(`
+func (r *emailLogRepositoryImpl) ListStaleInitRows(ctx context.Context, cutoff time.Time, limit int) ([]*model.EmailLog, error) {
+	var out []*model.EmailLog
+	err := r.db.WithContext(ctx).
+		Where("status = ? AND created_at < ?", enum.EmailLogStatusInit, cutoff).
+		Order("created_at ASC").
+		Limit(limit).
+		Find(&out).Error
+	return out, err
+}
+
+func (r *emailLogRepositoryImpl) CountRecipientsInWindow(ctx context.Context, providerID string, since time.Time, excludeLogID string) (int64, error) {
+	query := `
 SELECT COALESCE(SUM(jsonb_array_length(to_emails)
        + COALESCE(jsonb_array_length(cc_emails), 0)
        + COALESCE(jsonb_array_length(bcc_emails), 0)), 0)
@@ -153,9 +170,14 @@ FROM email_log
 WHERE provider_id = ?
   AND deleted_at IS NULL
   AND created_at >= ?
-  AND (error_code IS NULL OR error_code <> ?)`,
-		providerID, since, enum.ErrCodeQuotaExceeded).Scan(&n).Error
-	return n, err
+  AND (error_code IS NULL OR error_code <> ?)`
+	args := []any{providerID, since, enum.ErrCodeQuotaExceeded}
+	if excludeLogID != "" {
+		query += " AND id <> ?"
+		args = append(args, excludeLogID)
+	}
+	var n int64
+	return n, r.db.WithContext(ctx).Raw(query, args...).Scan(&n).Error
 }
 
 func applyLogFilter(q *gorm.DB, f EmailLogFilter) *gorm.DB {

@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/flametest/courier/internal/api/handler/converter"
+	"github.com/flametest/courier/internal/api/middleware"
 	"github.com/flametest/courier/internal/service"
 	"github.com/flametest/courier/pkg/dto"
 	"github.com/flametest/vita/verrors"
@@ -21,9 +23,18 @@ func NewEmailProviderHandler(providerService service.EmailProviderService, sendS
 
 // bindBody binds the {"body": {...}} envelope into the full request struct
 // and validates it (validator dives into the Body field), mirroring taskd.
+// When the redaction Pre middleware stashed the original body (provider
+// create/edit requests carry write-only secrets), it binds from that stash
+// instead of the redacted copy the access-log layer saw.
 func bindBody(c echo.Context, req any) error {
-	if err := (&echo.DefaultBinder{}).BindBody(c, req); err != nil {
-		return verrors.BadRequestError(err.Error())
+	var bindErr error
+	if raw, ok := c.Get(middleware.RawBodyKey).([]byte); ok {
+		bindErr = json.Unmarshal(raw, req)
+	} else {
+		bindErr = (&echo.DefaultBinder{}).BindBody(c, req)
+	}
+	if bindErr != nil {
+		return verrors.BadRequestError(bindErr.Error())
 	}
 	if err := dto.Validate(req); err != nil {
 		return verrors.BadRequestError(err.Error())

@@ -12,7 +12,10 @@ Go 实现的邮件通知服务：对外提供发送邮件 API 与管理 API，�
   落一条 `init` 日志 → 注册 taskd 任务（`ref_id=email:{logId}`），立即返回 `log_id`。
 - **异步投递**：taskd 回调 `POST /v1/emails/execute` 执行真实发送；
   瞬时失败返回 503 由 taskd 退避重试，永久失败/成功落终态并清空正文；
-  Outbox sweeper 兜底补偿未注册成功的任务。
+  Outbox sweeper 兜底补偿未注册成功的任务，并把超时未终态的行死信为 `retry_exhausted`。
+- **执行时背压**：execute 回调在投递前重查滚动小时配额（排除本行），
+  provider 停用或配额饱和时 503 延迟投递（`provider_inactive` / `quota_deferred`），
+  避免 provider 故障恢复后积压倾泻。
 - **Provider 管理**：`ses`（AWS SES v2）与 `smtp` 两种实现；密钥 write-only（编辑留空保留旧值）；
   滚动 1 小时收件人配额。
 - **模板管理**：Go template（`{{ .user.name }}` 嵌套变量、缺变量直接报错）、
@@ -69,9 +72,17 @@ make run                                  # API 监听 0.0.0.0:8090
 cd web && bun install && bun run dev      # 默认指向 http://localhost:8090
 ```
 
-配置见 `deploy/server-config.yaml`：`Taskd.BaseURL`（taskd 地址）、
-`Taskd.CallbackBaseURL`（taskd 回调 courier 的地址，必须 taskd 可达）、
-`Email.Async`（false 时同步直发，便于本地调试）。
+配置见 `deploy/server-config.yaml`：
+
+- `Taskd.BaseURL` / `Taskd.CallbackBaseURL`：taskd 地址与回调地址（必须 taskd 可达）
+- `Taskd.CallbackToken`：execute 回调共享密钥（随任务 params 传递并在回调时校验；空 = 关闭校验，仅限本地开发）
+- `Email.Async`：false 时同步直发，便于本地调试
+- `Email.DeadLetterAfter`：init 行超过此时限被死信为 `fail/retry_exhausted`（须显著大于 taskd 全部重试时长）
+- `Email.SweepInterval / SweepGracePeriod / SweepBatchSize`：outbox 补偿节奏
+
+安全说明：访问日志会记录请求体，`/v1/email-providers*` 与 `/v1/emails/execute`
+的请求体经脱敏中间件处理（`api_key`、`credentials`、`token` 等键替换为 `[REDACTED]`），
+handler 仍从内存暂存读取原始值，功能不受影响。
 
 ## API 一览
 

@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/flametest/courier/internal/api/handler"
+	"github.com/flametest/courier/internal/api/middleware"
 	"github.com/flametest/courier/internal/config"
 	"github.com/flametest/courier/internal/container"
 	"github.com/flametest/courier/internal/service"
@@ -12,16 +13,23 @@ import (
 type App struct {
 	container.Container
 	taskdClient *taskd.Client
+	taskdCfg    config.TaskdConfig
 	emailCfg    config.EmailConfig
 }
 
-func NewApp(c container.Container, taskdClient *taskd.Client, emailCfg config.EmailConfig) *App {
-	return &App{Container: c, taskdClient: taskdClient, emailCfg: emailCfg}
+func NewApp(c container.Container, taskdClient *taskd.Client, taskdCfg config.TaskdConfig, emailCfg config.EmailConfig) *App {
+	return &App{Container: c, taskdClient: taskdClient, taskdCfg: taskdCfg, emailCfg: emailCfg}
 }
 
 func (a *App) Router(server vserver.Server) vserver.Server {
 	srv := server.(*vserver.EchoServer)
 	e := srv.GetEchoServer()
+
+	// Pre runs before every Use middleware — in particular before vita's
+	// APILogMiddleware, which snapshots the request body into the access log.
+	// The redactor swaps provider secrets out of that snapshot; handlers bind
+	// the stashed original (see handler.bindBody).
+	e.Pre(middleware.SanitizeProviderSecrets())
 
 	templateService := service.NewEmailTemplateService(a.Container)
 	providerService := service.NewEmailProviderService(a.Container)
@@ -31,7 +39,7 @@ func (a *App) Router(server vserver.Server) vserver.Server {
 	providerHandler := handler.NewEmailProviderHandler(providerService, sendService)
 	templateHandler := handler.NewEmailTemplateHandler(templateService)
 	logHandler := handler.NewEmailLogHandler(logService)
-	sendHandler := handler.NewEmailSendHandler(sendService)
+	sendHandler := handler.NewEmailSendHandler(sendService, a.taskdCfg.CallbackToken)
 
 	// send + taskd callback
 	e.POST("/v1/emails/send", sendHandler.SendEmail)
